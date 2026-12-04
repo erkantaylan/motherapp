@@ -31,6 +31,15 @@ function tmux(...args: string[]) {
 function newSession(name: string): void {
   const r = tmux("new-session", "-d", "-s", name, "-x", "80", "-y", "24", "-c", dir);
   assert.equal(r.code, 0, r.err);
+  // new-session returns before the pane's process has changed into -c: until then
+  // #{pane_current_path} is still the directory the server was started from (seen with tmux
+  // 3.6 on Ubuntu 26.04, in about two of three sessions). Wait for it, so no test reads the path early.
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < 200; i++) {
+    const panes = tmux("list-panes", "-a", "-F", "#{session_name}\t#{pane_current_path}").out.split("\n");
+    if (panes.includes(`${name}\t${dir}`)) return;
+    Atomics.wait(pause, 0, 0, 10);
+  }
 }
 
 const client = () => new Tmux({ runner, socket: sock });
