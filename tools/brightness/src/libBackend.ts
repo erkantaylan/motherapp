@@ -4,16 +4,16 @@
 import { Worker } from "node:worker_threads";
 import { BackendError } from "./backend.ts";
 import type { Backend, MonitorInfo, Reading } from "./backend.ts";
-import { DDCRC, SONAME } from "./ddca.ts";
+import { DDCRC } from "./ddca.ts";
 import type { WorkerError, WorkerMessage, WorkerRequest } from "./ddcWorker.ts";
 
 export interface LibBackendOptions {
-  /** Library to load. Default libddcutil.so.4. */
-  soname?: string;
+  /** Libraries to try, in order. Default: ddca.ts SONAMES (libddcutil.so.5, then libddcutil.so.4). */
+  sonames?: readonly string[];
   /** Worker script (tests swap in a fake). Default ./ddcWorker.ts. */
   workerUrl?: URL;
   drmRoot?: string;
-  /** How long loading the library may take. Default 10 s. */
+  /** How long loading the library may take. Default 20 s: libddcutil 2.x detects the displays while it initializes. */
   startTimeoutMs?: number;
   /** A call that has not returned after this long means the worker is stuck. Default 60 s. */
   hangMs?: number;
@@ -21,9 +21,10 @@ export interface LibBackendOptions {
 
 // errno values libddcutil passes through as negative status codes
 const ENOENT = -2, EIO = -5, ENXIO = -6, EBUSY = -16, ENODEV = -19, ETIMEDOUT = -110, EREMOTEIO = -121;
-const NO_ANSWER = new Set<number>([DDCRC.RETRIES, DDCRC.NULL_RESPONSE, DDCRC.DDC_DATA, -3004, -3006, -3011, EIO, ETIMEDOUT, EREMOTEIO]);
-const GONE = new Set<number>([DDCRC.INVALID_DISPLAY, DDCRC.ARG, DDCRC.NOT_FOUND, ENOENT, ENXIO, ENODEV]);
-const BUSY = new Set<number>([DDCRC.LOCKED, DDCRC.ALREADY_OPEN, EBUSY]);
+const NO_ANSWER = new Set<number>([DDCRC.RETRIES, DDCRC.NULL_RESPONSE, DDCRC.DDC_DATA, -3004, -3006, -3011, DDCRC.DPMS_ASLEEP, EIO, ETIMEDOUT, EREMOTEIO]);
+const GONE = new Set<number>([DDCRC.INVALID_DISPLAY, DDCRC.ARG, DDCRC.NOT_FOUND, DDCRC.DISCONNECTED, ENOENT, ENXIO, ENODEV]);
+// FLOCKED (2.x): another process kept its lock on the bus for longer than libddcutil waits.
+const BUSY = new Set<number>([DDCRC.LOCKED, DDCRC.ALREADY_OPEN, DDCRC.FLOCKED, EBUSY]);
 const UNSUPPORTED = new Set<number>([DDCRC.REPORTED_UNSUPPORTED, DDCRC.DETERMINED_UNSUPPORTED]);
 
 /** A worker error as a message for the failed dot. */
@@ -70,7 +71,7 @@ export class LibBackend implements Backend {
     this.starting = new Promise<Worker>((resolve, reject) => {
       const url = this.opts.workerUrl ?? new URL("./ddcWorker.ts", import.meta.url);
       const w = new Worker(url, {
-        workerData: { soname: this.opts.soname ?? SONAME, drmRoot: this.opts.drmRoot },
+        workerData: { sonames: this.opts.sonames, drmRoot: this.opts.drmRoot },
         stdout: false,
         stderr: false,
       });
@@ -82,7 +83,8 @@ export class LibBackend implements Backend {
         void w.terminate();
         reject(new Error(msg));
       };
-      const timer = setTimeout(() => fail(`loading ${this.opts.soname ?? SONAME} took longer than ${(this.opts.startTimeoutMs ?? 10_000) / 1000} s`), this.opts.startTimeoutMs ?? 10_000);
+      const startTimeoutMs = this.opts.startTimeoutMs ?? 20_000;
+      const timer = setTimeout(() => fail(`loading ${this.opts.sonames?.join(" / ") ?? "libddcutil"} took longer than ${startTimeoutMs / 1000} s`), startTimeoutMs);
       w.on("message", (m: WorkerMessage) => {
         if (m.type === "ready") {
           ready = true;

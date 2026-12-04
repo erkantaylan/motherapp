@@ -73,7 +73,7 @@ missing says so on its page.
 | Everything | systemd user session, `curl` | `systemd`, `curl` |
 | Audio | `pw-dump`, `pw-play`, `pw-record`, `pw-metadata`, `wpctl`; PipeWire, WirePlumber and pipewire-pulse user services | `pipewire-bin`, `wireplumber` |
 | Audio (L/R test) | freedesktop test sounds | `sound-theme-freedesktop` |
-| Brightness | `ddcutil`, `libddcutil`, the `i2c-dev` module, `/dev/i2c-*`, membership of the `i2c` group | `ddcutil`, `libddcutil4` |
+| Brightness | `ddcutil`, `libddcutil` (2.x or 1.4), the `i2c-dev` module, `/dev/i2c-*`, membership of the `i2c` group | `ddcutil`, and `libddcutil5` (Ubuntu 26.04, ddcutil 2.x) or `libddcutil4` (Ubuntu 24.04, ddcutil 1.4) |
 | tmux tool | `tmux`; for Open, `terminator` | `tmux`, `terminator` |
 | Notifications (core) | `notify-send` or `gdbus` for the popup; `pw-play` and the freedesktop sounds for the sound | `libnotify-bin` or `libglib2.0-bin`, `pipewire-bin`, `sound-theme-freedesktop` |
 | Shortcuts tool | `gsettings`, `dconf` (GNOME) | `libglib2.0-bin`, `dconf-cli` |

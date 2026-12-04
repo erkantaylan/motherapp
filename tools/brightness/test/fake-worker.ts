@@ -6,7 +6,7 @@ import { parentPort, workerData } from "node:worker_threads";
 const port = parentPort!;
 const block = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-if ((workerData as { soname?: string }).soname === "fatal.so") {
+if ((workerData as { sonames?: string[] }).sonames?.[0] === "fatal.so") {
   port.postMessage({ type: "fatal", message: "fatal.so: cannot open shared object file: No such file or directory" });
 } else {
   port.on("message", (req: { id: number; op: string; bus?: number }) => {

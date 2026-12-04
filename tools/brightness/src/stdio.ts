@@ -1,8 +1,11 @@
 // libddcutil 1.4 prints to C stdout from its load-time constructor (e.g. "No video cards
-// found in /sys/class/drm…"), before ddca_set_fout() can be called. In serve mode fd 1 is the
-// JSON-RPC channel, and for `brightctl list --json` it is the JSON. So before the library is
-// loaded, the real stdout is duplicated to a new fd that Node writes to, and fd 1 is pointed
-// at stderr: whatever C code prints ends up in the log (or on the terminal's stderr) instead.
+// found in /sys/class/drm…"), before ddca_set_fout() can be called. libddcutil 2.x prints
+// there too (notices, statistics, whatever the user's ddcutilrc asks for), and its output
+// can't be switched off at all: ddca_set_fout(NULL) makes it crash (see ddca.ts). In serve
+// mode fd 1 is the JSON-RPC channel, and for `brightctl list --json` it is the JSON. So
+// before the library is loaded, the real stdout is duplicated to a new fd that Node writes
+// to, and fd 1 is pointed at stderr: whatever C code prints ends up in the log (or on the
+// terminal's stderr) instead.
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as net from "node:net";

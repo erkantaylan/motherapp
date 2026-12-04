@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BackendError } from "../src/backend.ts";
 import type { Backend, MonitorInfo, Reading } from "../src/backend.ts";
+import { SONAMES } from "../src/ddca.ts";
 
 export const MSI: MonitorInfo = { bus: 1, connector: "DP-1", mfg: "MSI", model: "MSI G274QPF", serial: "CC2H683C00058" };
 export const ACER: MonitorInfo = { bus: 3, connector: "DP-2", mfg: "ACR", model: "Acer X34 P", serial: "#ASM1Buw5LKnd" };
@@ -115,6 +116,12 @@ export const MACHINE_MONITORS = [
   { bus: 1, connector: "DP-1", mfg: "MSI", model: "MSI G274QPF", serial: "CC2H683C00058", value: 48 },
   { bus: 3, connector: "DP-2", mfg: "ACR", model: "Acer X34 P", serial: "#ASM1Buw5LKnd", value: 52 },
 ];
+
+/** The libddcutil generations installed here, as sonames in the order the tool tries them (.so.5, then .so.4). */
+export function installedLibddcutil(): string[] {
+  const dirs = ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"];
+  return SONAMES.filter((so) => dirs.some((d) => fs.existsSync(path.join(d, so))));
+}
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

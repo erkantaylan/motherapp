@@ -80,9 +80,11 @@ declare -A PW_PKG=(
   [pw-metadata]=pipewire-bin [wpctl]=wireplumber
 )
 PW_TOOLS=(pw-dump pw-play pw-record pw-metadata wpctl)
-# Candidate names for the libddcutil shared library package, newest soname first. Which one
-# exists is decided at runtime with apt-cache (noble ships libddcutil4 for ddcutil 1.4.x).
-LIBDDCUTIL_CANDIDATES=(libddcutil5 libddcutil4 libddcutil0)
+# The libddcutil shared library packages the brightness tool can load, newest soname first:
+# libddcutil5 (libddcutil.so.5, ddcutil 2.x; Ubuntu 26.04 has 2.2.5) and libddcutil4
+# (libddcutil.so.4, ddcutil 1.4; Ubuntu 24.04). An archive has one of them; which one is
+# decided at runtime with apt-cache.
+LIBDDCUTIL_CANDIDATES=(libddcutil5 libddcutil4)
 BUILD_INFO_SH="$REPO_DIR/scripts/build-info.sh"
 BUILD_INFO="$REPO_DIR/build-info.json"
 MOTHERAPP_SH="$REPO_DIR/scripts/motherapp.sh"
@@ -433,9 +435,12 @@ check_ddcutil() {
 
 check_libddcutil() {
   find_libddcutil_pkg
-  local libs=() f
-  for f in "$ROOT"/usr/lib/*/libddcutil.so.* "$ROOT"/usr/lib/libddcutil.so.*; do
-    [[ -e $f ]] && libs+=("$f")
+  # The files the tool looks for, in its order: libddcutil.so.5, then libddcutil.so.4.
+  local libs=() f pkg
+  for pkg in "${LIBDDCUTIL_CANDIDATES[@]}"; do
+    for f in "$ROOT"/usr/lib/*/libddcutil.so."${pkg#libddcutil}" "$ROOT"/usr/lib/libddcutil.so."${pkg#libddcutil}"; do
+      [[ -e $f ]] && libs+=("$f")
+    done
   done
   local installed=""
   [[ -n $LIBDDCUTIL_PKG ]] && installed="$(dpkg_installed "$LIBDDCUTIL_PKG")"
@@ -448,7 +453,7 @@ check_libddcutil() {
     add_pkg "$LIBDDCUTIL_PKG"
   else
     record MISSING libddcutil "shared library not installed, and apt knows none of: ${LIBDDCUTIL_CANDIDATES[*]}" \
-      "sudo apt-get update, then re-run; on Ubuntu 24.04 the package is libddcutil4 (universe)"
+      "sudo apt-get update, then re-run; the package is libddcutil5 on Ubuntu 26.04 and libddcutil4 on 24.04 (universe)"
   fi
 }
 

@@ -173,7 +173,7 @@ for p in "${@:2}"; do
     wireplumber) printf "#!/bin/sh\n" >"$FAKE_STUB/wpctl"; chmod +x "$FAKE_STUB/wpctl" ;;
     sound-theme-freedesktop) mkdir -p "$R/usr/share/sounds/freedesktop/stereo"; touch "$R/usr/share/sounds/freedesktop/stereo/audio-channel-front-"{left,right}.oga ;;
     msr-tools) mkdir -p "$R/usr/sbin"; for t in rdmsr wrmsr; do printf "#!/bin/sh\n" >"$R/usr/sbin/$t"; chmod +x "$R/usr/sbin/$t"; done ;;
-    libddcutil4) mkdir -p "$R/usr/lib/x86_64-linux-gnu"; touch "$R/usr/lib/x86_64-linux-gnu/libddcutil.so.4" ;;
+    libddcutil4|libddcutil5) mkdir -p "$R/usr/lib/x86_64-linux-gnu"; touch "$R/usr/lib/x86_64-linux-gnu/libddcutil.so.${p#libddcutil}" ;;
     nodejs) mkdir -p "$R/usr/bin"; cp "$FAKE/node_template" "$R/usr/bin/node"; cp "$FAKE/npm_template" "$R/usr/bin/npm"; chmod +x "$R/usr/bin/node" "$R/usr/bin/npm" ;;
   esac
 done'
@@ -278,7 +278,7 @@ run_installer --yes
 check "exit 0" exit_is 0
 check "RESULT: OK" out_has '^RESULT: OK'
 check "node OK" out_has '^OK +node +v24\.1\.0 at '"$NODE_PATH_DIR/node"
-check "libddcutil OK" out_has '^OK +libddcutil +libddcutil4 1\.4\.1-1build2'
+check "libddcutil OK" out_has '^OK +libddcutil +libddcutil4 1\.4\.1-1build2 \(.*/libddcutil\.so\.4\)'
 check "no sudo used" calls_lacks '^sudo'
 check "npm ci ran with Node 24 first on PATH" calls_has "npm ci (node=$NODE_PATH_DIR/node)"
 check "npm run build ran" calls_has "npm run build"
@@ -449,7 +449,25 @@ check "--yes: OK after install" out_has '^OK +libddcutil +libddcutil4 1\.4\.1-1b
 new_case libddcutil-unknown
 rm "$FAKE/dpkg/libddcutil4" "$ROOT/usr/lib/x86_64-linux-gnu/libddcutil.so.4" "$FAKE/apt/libddcutil4"
 run_installer --doctor
-check "no apt candidate: MISSING with explanation" out_has '^MISSING +libddcutil +.*apt knows none of: libddcutil5 libddcutil4 libddcutil0'
+check "no apt candidate: MISSING with explanation" out_has '^MISSING +libddcutil +.*apt knows none of: libddcutil5 libddcutil4$'
+check "fix names the package of each release" out_has 'the package is libddcutil5 on Ubuntu 26\.04 and libddcutil4 on 24\.04'
+
+# Ubuntu 26.04: ddcutil 2.2.5, the library package is libddcutil5 and libddcutil4 is not in the archive.
+new_case libddcutil5-on-ddcutil-2
+rm "$FAKE/dpkg/libddcutil4" "$ROOT/usr/lib/x86_64-linux-gnu/libddcutil.so.4" "$FAKE/apt/libddcutil4"
+echo 2.2.5-1 >"$FAKE/apt/ddcutil"; echo 2.2.5-1 >"$FAKE/dpkg/ddcutil"; echo 2.2.5-1 >"$FAKE/apt/libddcutil5"
+run_installer --doctor
+check "--doctor: exit 1" exit_is 1
+check "MISSING libddcutil5" out_has '^MISSING +libddcutil +shared library not installed \(package: libddcutil5\)'
+check "fix names the apt candidate" out_has 'sudo apt-get install libddcutil5 +\(apt candidate 2\.2\.5-1\)'
+run_installer --yes
+check "--yes: exit 0" exit_is 0
+check "--yes: apt-get install libddcutil5" calls_has "sudo apt-get install -y libddcutil5"
+check "--yes: OK after install" out_has '^OK +libddcutil +libddcutil5 2\.2\.5-1 \(.*/libddcutil\.so\.5\)'
+# A libddcutil4 installed by hand next to it (the 24.04 .deb): the row names what the tool loads first.
+echo 1.4.1-1build2 >"$FAKE/dpkg/libddcutil4"; touch "$ROOT/usr/lib/x86_64-linux-gnu/libddcutil.so.4"
+run_installer --doctor
+check "both installed: libddcutil5 and its file are reported" out_has '^OK +libddcutil +libddcutil5 2\.2\.5-1 \(.*/libddcutil\.so\.5\)'
 
 new_case cpu-limits-intel
 mkdir -p "$ROOT/proc" "$ROOT/sys/devices/system/cpu/intel_pstate"

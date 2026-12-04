@@ -2,40 +2,116 @@
 // worker for blocking/hanging calls), and the ddcutil command (a fake ddcutil on PATH).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { CliBackend } from "../src/cliBackend.ts";
 import { LibBackend } from "../src/libBackend.ts";
 import { selectBackend } from "../src/select.ts";
-import { MACHINE_MONITORS, fakeDdcutil } from "./fakes.ts";
+import { MACHINE_MONITORS, fakeDdcutil, installedLibddcutil } from "./fakes.ts";
 
 const fakeWorker = new URL("./fake-worker.ts", import.meta.url);
-const libInstalled = ["/usr/lib/x86_64-linux-gnu/libddcutil.so.4", "/usr/lib/aarch64-linux-gnu/libddcutil.so.4", "/usr/lib/libddcutil.so.4"].some((f) => fs.existsSync(f));
+const brightctl = fileURLToPath(new URL("../brightctl.ts", import.meta.url));
+// Which libddcutil generations this machine has: libddcutil.so.5 (2.x), libddcutil.so.4 (1.4), both or none.
+const installed = installedLibddcutil();
+const noLib = installed.length === 0 && "no libddcutil is installed (libddcutil5 or libddcutil4)";
+/** What `description` must look like for a soname: the 2.x API for .so.5, 1.4 for .so.4. */
+const versionOf = (soname: string) => (soname.endsWith(".so.5") ? /^libddcutil 2\.\d+\.\d/ : /^libddcutil 1\.4\.\d/);
+
+async function detectTwice(b: LibBackend): Promise<void> {
+  for (const redetect of [false, true]) {
+    const found = await b.detect(redetect);
+    assert.ok(Array.isArray(found));
+    for (const m of found) {
+      assert.equal(typeof m.bus, "number");
+      for (const k of ["mfg", "model", "serial"] as const) assert.equal(typeof m[k], "string", `${k} of bus ${m.bus}`);
+    }
+  }
+  await assert.rejects(b.read(999), (e: Error & { gone?: boolean }) => e.gone === true && /not reachable any more/.test(e.message));
+}
 
 // Must pass with and without monitors attached (cloud: none; the user's machine: two), and must
 // never write to a real monitor: it only detects and reads a bus that doesn't exist.
-test("real libddcutil.so.4 loads through koffi in the worker and detects without throwing", { skip: !libInstalled && "libddcutil4 is not installed" }, async () => {
+test("real libddcutil (the newest installed: .so.5, else .so.4) loads through koffi in the worker and detects without throwing", { skip: noLib }, async () => {
   const b = await LibBackend.start();
   try {
-    assert.match(b.description, /^libddcutil 1\.4\.\d/);
-    for (const redetect of [false, true]) {
-      const found = await b.detect(redetect);
-      assert.ok(Array.isArray(found));
-      for (const m of found) {
-        assert.equal(typeof m.bus, "number");
-        for (const k of ["mfg", "model", "serial"] as const) assert.equal(typeof m[k], "string", `${k} of bus ${m.bus}`);
-      }
-    }
-    await assert.rejects(b.read(999), (e: Error & { gone?: boolean }) => e.gone === true && /not reachable any more/.test(e.message));
+    assert.match(b.description, versionOf(installed[0]!));
+    await detectTwice(b);
+  } finally {
+    await b.close();
+  }
+  // A second worker in the same process: libddcutil 2.x is already initialized by then
+  // (ddca_init answers DDCRC_INVALID_OPERATION), which must not count as a failure.
+  const again = await LibBackend.start();
+  try {
+    assert.equal(again.description, b.description);
+    await detectTwice(again);
+  } finally {
+    await again.close();
+  }
+});
+
+test("libraries are tried in order: one that is missing is skipped for the next", { skip: noLib }, async () => {
+  const b = await LibBackend.start({ sonames: ["libddcutil-missing.so.5", installed[0]!] });
+  try {
+    assert.match(b.description, versionOf(installed[0]!));
   } finally {
     await b.close();
   }
 });
 
+// Each generation in a process of its own (never two libddcutils in one). BRIGHTCTL_BACKEND=lib
+// fails instead of falling back, so a clean exit means this library detected and read (reads only).
+for (const soname of installed) {
+  test(`brightctl --direct on ${soname}: detects and reads, stdout is only the JSON`, async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ma-ddc-"));
+    try {
+      const env = { ...process.env, BRIGHTCTL_BACKEND: "lib", BRIGHTCTL_LIBDDCUTIL: soname, XDG_STATE_HOME: path.join(tmp, "state"), XDG_CONFIG_HOME: path.join(tmp, "config") };
+      const r = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", brightctl, "list", "--json", "--direct"], { env, encoding: "utf8", timeout: 60_000 });
+      if (r.status === 0) {
+        const rows = JSON.parse(r.stdout) as { id: string; bus: number; present: boolean }[];
+        assert.ok(rows.length > 0);
+        for (const row of rows) assert.equal(typeof row.bus, "number");
+      } else {
+        // No monitors (cloud): the library loaded and found none, which is an error for `list`.
+        assert.match(r.stderr, /No monitors with DDC\/CI found/);
+        assert.equal(r.stdout, "");
+      }
+      assert.doesNotMatch(r.stderr, /cannot load libddcutil/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 test("a library that can't be loaded rejects start with the reason", async () => {
-  await assert.rejects(LibBackend.start({ soname: "libddcutil-does-not-exist.so.4" }), /libddcutil-does-not-exist\.so\.4/);
-  await assert.rejects(LibBackend.start({ soname: "fatal.so", workerUrl: fakeWorker }), /cannot open shared object file/);
+  await assert.rejects(LibBackend.start({ sonames: ["libddcutil-does-not-exist.so.4"] }), /libddcutil-does-not-exist\.so\.4: cannot open shared object file/);
+  await assert.rejects(
+    LibBackend.start({ sonames: ["libddcutil-missing.so.5", "libddcutil-missing.so.4"] }),
+    /^Error: libddcutil-missing\.so\.5: cannot open shared object file: No such file or directory; libddcutil-missing\.so\.4: cannot open shared object file: No such file or directory$/,
+  );
+  await assert.rejects(LibBackend.start({ sonames: ["fatal.so"], workerUrl: fakeWorker }), /cannot open shared object file/);
+});
+
+// libddcutil 2.x refuses to initialize with an invalid ddcutilrc (1.4 ignores the bad line):
+// the tool falls back, and the warning says what is wrong instead of asking for a package.
+test("libddcutil 2.x that can't be initialized: fallback with the reason, no install hint", { skip: !installed.includes("libddcutil.so.5") && "libddcutil5 is not installed" }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ma-ddc-"));
+  try {
+    const f = fakeDdcutil(tmp, MACHINE_MONITORS);
+    fs.mkdirSync(path.join(tmp, "config", "ddcutil"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "config", "ddcutil", "ddcutilrc"), "[libddcutil]\noptions: --no-such-option\n");
+    const env = { ...process.env, BRIGHTCTL_LIBDDCUTIL: "libddcutil.so.5", BRIGHTCTL_DDCUTIL: f.command, XDG_STATE_HOME: path.join(tmp, "state"), XDG_CONFIG_HOME: path.join(tmp, "config") };
+    const r = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", brightctl, "list", "--direct"], { env, encoding: "utf8", timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "Acer X34 P   DP-2   52%\nMSI G274QPF  DP-1   48%\n", "read through the fake ddcutil");
+    assert.match(r.stderr, /warning: libddcutil could not be loaded \(libddcutil\.so\.5: ddca_init: DDCRC_CONFIG_ERROR .*--no-such-option\), so the slower ddcutil command is used instead\. Fix that and restart the brightness tool\./);
+    assert.doesNotMatch(r.stderr, /Install the/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("blocking libddcutil calls run off the main thread: timers keep firing meanwhile", async () => {
@@ -115,7 +191,11 @@ test("fallback: when libddcutil can't be loaded, the ddcutil command is used, wi
     const f = fakeDdcutil(tmp, MACHINE_MONITORS);
     const sel = await selectBackend({ ...process.env, BRIGHTCTL_LIBDDCUTIL: "libddcutil-missing.so.4", PATH: `${f.bin}:${process.env.PATH}` });
     assert.equal(sel.backend.kind, "ddcutil");
-    assert.match(sel.warning!, /^libddcutil could not be loaded \(.*libddcutil-missing\.so\.4.*\), so the slower ddcutil command is used instead\. Install the libddcutil4 package/);
+    assert.equal(
+      sel.warning,
+      "libddcutil could not be loaded (libddcutil-missing.so.4: cannot open shared object file: No such file or directory), so the slower ddcutil command is used instead. " +
+        "Install the libddcutil5 package (on Ubuntu 24.04: libddcutil4) and restart the brightness tool.",
+    );
     assert.equal((await sel.backend.detect(false)).length, 2);
 
     const none = await selectBackend({ BRIGHTCTL_LIBDDCUTIL: "libddcutil-missing.so.4", BRIGHTCTL_DDCUTIL: path.join(tmp, "nope") });
@@ -124,7 +204,7 @@ test("fallback: when libddcutil can't be loaded, the ddcutil command is used, wi
     const forced = await selectBackend({ BRIGHTCTL_BACKEND: "cli", BRIGHTCTL_DDCUTIL: f.command });
     assert.equal(forced.backend.kind, "ddcutil");
     assert.equal(forced.warning, undefined);
-    await assert.rejects(selectBackend({ BRIGHTCTL_BACKEND: "lib", BRIGHTCTL_LIBDDCUTIL: "libddcutil-missing.so.4" }), /cannot load libddcutil-missing\.so\.4/);
+    await assert.rejects(selectBackend({ BRIGHTCTL_BACKEND: "lib", BRIGHTCTL_LIBDDCUTIL: "libddcutil-missing.so.4" }), /cannot load libddcutil: libddcutil-missing\.so\.4: cannot open/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

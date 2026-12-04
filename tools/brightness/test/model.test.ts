@@ -94,6 +94,12 @@ test("libddcutil status codes become messages for the failed dot", () => {
   assert.equal(gone.gone, true);
   assert.equal(toBackendError({ message: "x", status: -19, rcName: "ENODEV" }).gone, true);
   assert.match(toBackendError({ message: "x", status: -3025 }).message, /^busy/);
+  // libddcutil 2.x only: disconnected, DPMS sleep, another process holds the flock on the bus
+  assert.equal(toBackendError({ message: "x", status: -3029, rcName: "DDCRC_DISCONNECTED" }).gone, true);
+  const asleep = toBackendError({ message: "x", status: -3030, rcName: "DDCRC_DPMS_ASLEEP" });
+  assert.equal(asleep.gone, false);
+  assert.equal(asleep.message, "no answer over DDC/CI, is it switched on? (DDCRC_DPMS_ASLEEP)");
+  assert.equal(toBackendError({ message: "x", status: -3031, rcName: "DDCRC_FLOCKED" }).message, "busy, another program is talking to it (DDCRC_FLOCKED)");
   assert.match(toBackendError({ message: "x", status: -3005, rcName: "DDCRC_REPORTED_UNSUPPORTED" }).message, /doesn't support brightness/);
   assert.equal(toBackendError({ message: "ddca_open_display2: DDCRC_OTHER" }).message, "ddca_open_display2: DDCRC_OTHER");
 });

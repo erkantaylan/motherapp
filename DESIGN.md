@@ -71,7 +71,7 @@ GNOME 48 unless its author updates it.
 | Device volume | **Master sliders only** (default output + default mic, #13). No volume slider on each device row: tried as a mockup (Option B) and rejected as too crowded. |
 | Brightness UI | **Both**: a slider per monitor plus a linked "all monitors" slider. |
 | Brightness backend | **`libddcutil` kept loaded** in the brightness tool's serve process. It needs installing on the machine. |
-| Brightness FFI | **`koffi`** (npm, prebuilt binaries, so no compiler or dev headers on the machine) loads `libddcutil.so.4` by soname. All libddcutil calls run on one `worker_threads` worker, because they block and the library keeps per-thread state; the serve loop never waits on DDC/CI. Before the library loads, fd 1 is pointed at stderr, because libddcutil 1.4 prints to C stdout from its constructor. If the library can't be loaded, the tool falls back to the `ddcutil` command and shows a warning. Built in `tools/brightness/` (`brightctl`). |
+| Brightness FFI | **`koffi`** (npm, prebuilt binaries, so no compiler or dev headers on the machine) loads libddcutil by soname: `libddcutil.so.5` (ddcutil 2.x, package `libddcutil5`) first, then `libddcutil.so.4` (1.4, `libddcutil4`); both APIs are bound (2026-12-04, after the machine moved to Ubuntu 26.04, which has only 2.x). All libddcutil calls run on one `worker_threads` worker, because they block and the library keeps per-thread state; the serve loop never waits on DDC/CI. Before the library loads, fd 1 is pointed at stderr, because libddcutil prints to C stdout (1.4 from its constructor, 2.x whenever it has something to say). A display is opened for one call and closed again, because 2.x holds a cross-process lock (`flock` on `/dev/i2c-N`) while it is open. If no library can be loaded, the tool falls back to the `ddcutil` command and shows a warning. Built in `tools/brightness/` (`brightctl`). |
 | Shared storage | Each tool keeps its own files in `~/.config/motherapp/` (settings) and `~/.local/state/motherapp/` (state). **SQLite** (`node:sqlite`) is added only where something needs searching, likely log history; when is Claude's call. |
 | Install | An **installer** that checks every dependency. It installs the missing ones, asking before anything uses `sudo`/apt, or explains how to install them. Then it builds the app and sets up the systemd user service. Built as `install.sh` (bash, since Node 24 may be missing): `--doctor`, `--yes [--allow-removals]`, `--uninstall [--purge]`. **`--doctor`** (user's call 2026-11-03, replacing `--check`): report, then offer each fix it found, asking before each one (the same NEED_* steps an install offers: apt packages, Node, i2c, the CPU access steps, thermald), without npm ci, the build or rewriting the unit and wrappers. Nothing to fix: it only reports. Closed stdin counts as no, so it degrades to report-only. `--yes` accepts the fixes, with install's guard kept: an apt install that would remove packages still needs `--allow-removals`. Node 24: `nvm`/`fnm install 24` is offered first when one is present (no sudo, removes nothing). Otherwise the NodeSource apt repo is offered, after an `apt-get -s` simulation that lists what the install would remove; `--yes` alone never accepts removals (issue #3). **One-line install** (2026-10-21): `bash -c "$(curl -fsSL https://raw.githubusercontent.com/erkantaylan/motherapp/main/scripts/get.sh)"` (this form keeps stdin a terminal, so the prompts work). `scripts/get.sh` refuses root and needs `git` and `curl`. It clones into `${MOTHERAPP_DIR:-~/.local/share/motherapp}` and runs `./install.sh` with its normal prompts. When that folder is already a motherapp clone, it runs `motherapp install` there instead (`./install.sh` if the clone was never built). Any other contents: it refuses. |
 | File search | Not part of motherapp for now. The user uses FSearch standalone (installed by hand from its PPA, 2026-10-21, #24). If it isn't good enough, build a motherapp Files tool: own in-memory index of chosen folders (home by default), instant fuzzy search on a page + `findctl`, open/open-folder/copy-path. |
@@ -367,6 +367,14 @@ the shell uses, compiled by Vite into one stylesheet (`web/src/styles.scss`); no
     time per monitor are required, not optional. Buses: DP-1 is `/dev/i2c-1`, DP-2 is
     `/dev/i2c-3`. Both report brightness on a 0–100 scale.
 
+    *Updated 2026-12-04:* the machine was upgraded to Ubuntu 26.04, which packages **ddcutil
+    2.2.5**: the library is **`libddcutil5`** (`libddcutil.so.5`) and `libddcutil4` is no longer
+    in the archive. The tool binds both (§ 3, "Brightness FFI") and prefers 2.x. The 2.x API
+    needs `ddca_init()` first, has a slightly different `DDCA_Display_Info` layout, and locks
+    `/dev/i2c-N` against other processes while a display is open. Measured through the library
+    on the machine: a brightness read takes 44 ms with 2.2.5 and 144 ms with 1.4.1 (the
+    `ddcutil` command: ~0.5 s). Details: `docs/lessons/2026-12-04-libddcutil-2x.md`.
+
 ### Network switch
 
 15. *Answered: pairing is nice to have, no auto-off (§ 3).*
@@ -412,6 +420,15 @@ re-run any time.
 - ddcutil **1.4.1**; `libddcutil` is not installed. Monitors: DP-1 = MSI G274QPF on
   `/dev/i2c-1`, DP-2 = Acer X34 P on `/dev/i2c-3`.
 - Node **22.23.2**, Bun **1.3.14** and GJS 1.80.2 are installed. Deno is not.
+
+Checked 2026-12-04, after the in-place upgrade to **Ubuntu 26.04.1 LTS** (kernel 7.0.0-44); only
+the brightness facts were re-checked, the rest of the 2026-10-19 list was not: ddcutil **2.2.5**
+with **`libddcutil5` 2.2.5-1** (`libddcutil.so.5`). `libddcutil4` 1.4.1 is also there for now,
+installed by hand from the 24.04 `.deb` as a stopgap; 26.04's archive doesn't have it. The
+monitors moved to other buses: MSI G274QPF (DP-1) is on `/dev/i2c-4`, Acer X34 P (DP-2) on
+`/dev/i2c-6`. Bus numbers are not stable across kernels; the tool finds them by detection. Both
+read 42 / 100. The NVIDIA DRM connectors have no `ddc` link or `i2c-N` entry in
+`/sys/class/drm`, so only `ddcutil` itself (which matches by EDID) knows which bus is DP-1.
 
 Checked 2026-10-23 on the machine this checkout runs on: **Intel Core i9-13900K** (microcode
 0x133), kernel 7.0.0-38, bare metal (`systemd-detect-virt` = none), `kvm_intel` and `msr`

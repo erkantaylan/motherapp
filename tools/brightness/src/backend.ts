@@ -22,7 +22,7 @@ export interface Reading {
 
 export interface Backend {
   readonly kind: "libddcutil" | "ddcutil";
-  /** For the page and the logs, e.g. "libddcutil 1.4.1". */
+  /** For the page and the logs, e.g. "libddcutil 2.2.5". */
   readonly description: string;
   /** Lists DDC-capable monitors. `redetect` rescans the buses instead of using what is cached. */
   detect(redetect: boolean): Promise<MonitorInfo[]>;

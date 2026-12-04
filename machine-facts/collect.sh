@@ -25,7 +25,7 @@ run "deno --version"
 
 echo "## Follow-ups (wpctl has no --version, pactl is not installed)"
 echo
-run "dpkg-query -W -f='\${Package} \${Version} \${db:Status-Status}\n' wireplumber libwireplumber-0.4-0 pipewire pipewire-pulse pulseaudio-utils gir1.2-wp-0.4 gir1.2-wp-0.5 ddcutil libddcutil4 libddcutil-dev"
+run "dpkg-query -W -f='\${Package} \${Version} \${db:Status-Status}\n' wireplumber libwireplumber-0.4-0 pipewire pipewire-pulse pulseaudio-utils gir1.2-wp-0.4 gir1.2-wp-0.5 ddcutil libddcutil5 libddcutil4 libddcutil-dev"
 run "apt-cache policy gir1.2-wp-0.4 pulseaudio-utils | grep -E '^[a-z]|Installed|Candidate'"
 run "pipewire --version"
 run "systemctl --user is-active pipewire pipewire-pulse.socket pipewire-pulse wireplumber"

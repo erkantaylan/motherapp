@@ -1,7 +1,8 @@
 // End to end: the real core starts the brightness tool. With libddcutil made unloadable the tool
 // falls back to a fake ddcutil first on PATH; brightctl then goes through the running core;
 // a restart shows the cached values before the re-read. A second test runs the real
-// libddcutil (when installed) and checks that its C stdout output never reaches the protocol.
+// libddcutil (when installed: 2.x or 1.4), made to print on C stdout, and checks that the
+// output never reaches the protocol.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -11,12 +12,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
-import { ACER_KEY, MACHINE_MONITORS, MSI_KEY, fakeDdcutil, waitFor } from "./fakes.ts";
+import { ACER_KEY, MACHINE_MONITORS, MSI_KEY, fakeDdcutil, installedLibddcutil, waitFor } from "./fakes.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..", "..");
 const brightctl = path.join(repo, "tools", "brightness", "brightctl.ts");
-const libInstalled = ["/usr/lib/x86_64-linux-gnu/libddcutil.so.4", "/usr/lib/aarch64-linux-gnu/libddcutil.so.4"].some((f) => fs.existsSync(f));
+const libInstalled = installedLibddcutil().length > 0;
 
 class Client {
   ws: WebSocket;
@@ -176,17 +177,28 @@ test("core + brightness tool: fallback to a fake ddcutil, brightctl through the 
   await core2.stop();
 });
 
-test("real libddcutil in serve mode: its stdout chatter goes to the log, never into the protocol", { skip: !libInstalled && "libddcutil4 is not installed" }, async (t) => {
+test("real libddcutil in serve mode: its stdout chatter goes to the log, never into the protocol", { skip: !libInstalled && "no libddcutil is installed (libddcutil5 or libddcutil4)" }, async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ma-bright-e2e-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const core = await startCore(baseEnv(tmp));
+  const env = baseEnv(tmp);
+  // Make the library print on C stdout whether or not a monitor is attached: a ddcutilrc
+  // that asks for statistics. libddcutil 2.x prints them when the process exits; 1.4 prints
+  // "Applying libddcutil options from …" when it is loaded. (Trace options are no use here:
+  // 2.x sends traces to syslog only when stdout is a socket, which a Node child's pipe is.)
+  fs.mkdirSync(path.join(tmp, "config", "ddcutil"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "config", "ddcutil", "ddcutilrc"), "[libddcutil]\noptions: --stats\n");
+  const core = await startCore(env);
   t.after(() => core.proc.kill("SIGKILL"));
   const c = await connect(core);
-  await waitFor(() => c.changes().some((x) => x.path === "backend" && /libddcutil 1\.4/.test(x.value)), "libddcutil backend", 10_000);
+  await waitFor(() => c.changes().some((x) => x.path === "backend" && /libddcutil (2\.\d+|1\.4)\.\d/.test(x.value)), "libddcutil backend", 15_000);
   // With or without monitors attached: either the "none found" status or at least one monitor row.
   await waitFor(() => c.changes().some((x) => (x.path === "status" && /No monitors with DDC\/CI found/.test(x.value)) || x.path.startsWith("monitors.")), "detection finished", 15_000);
   assert.ok(!core.lines.some((l) => /ignoring tool output/.test(l.msg)), "no stray lines on the JSON-RPC channel");
   assert.ok(!core.lines.some((l) => l.tool === "brightness" && l.src === "core" && /crash|exit/i.test(l.msg)), "no crash");
   c.ws.close();
   await core.stop();
+  // C stdout is block-buffered, so the output may only arrive when the tool exits.
+  const chatter = (l: Record<string, any>) => l.tool === "brightness" && l.src === "stderr" && /EXECUTION STATISTICS|Applying libddcutil options from/.test(l.msg);
+  await waitFor(() => core.lines.some(chatter), "the library's stdout output in the log", 5_000);
+  assert.ok(!core.lines.some((l) => /ignoring tool output/.test(l.msg)), "still nothing stray on the JSON-RPC channel");
 });

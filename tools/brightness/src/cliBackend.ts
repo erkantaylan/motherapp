@@ -1,6 +1,8 @@
 // Fallback backend over the ddcutil command, used when libddcutil can't be loaded. Each call
 // is a process (~0.5 s for a read with --bus on the machine, ~1 s for detect). Output formats
-// are the ones ddcutil 1.4.1 printed on the machine (machine-facts/raw-output.txt).
+// are the ones ddcutil 1.4.1 printed on the machine (machine-facts/raw-output.txt). ddcutil
+// 2.2.5's `detect --brief` and `getvcp 10` parse the same way (checked on the machine,
+// 2026-12-04; it adds a drm_connector_id line and may print a warning line first).
 import { spawn } from "node:child_process";
 import { BackendError } from "./backend.ts";
 import type { Backend, MonitorInfo, Reading } from "./backend.ts";
